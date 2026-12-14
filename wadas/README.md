@@ -36,6 +36,21 @@ Enable **WMIC** via Windows Optional Features:
 1. Open **Settings** → **System** → **Optional features** (or run `optionalfeatures` from Run)
 2. Search for **WMIC** and enable it
 
+#### HWID (Linux only)
+Enable the HW ID generation without requesting explicit sudo password authentication:
+
+```
+echo "$USER ALL=(root) NOPASSWD: $(command -v dmidecode || echo /usr/sbin/dmidecode) -s system-uuid" | sudo tee /etc/sudoers.d/wadas-hwid
+sudo chmod 440 /etc/sudoers.d/wadas-hwid
+sudo visudo -cf /etc/sudoers.d/wadas-hwid
+```
+
+#### Ubuntu dependencies
+- sudo apt update
+- sudo apt install libmariadb-dev build-essential pkg-config
+- sudo apt install python3.11-dev
+- sudo apt install libxcb-cursor0
+
 ## Run WADAS (with UI)
 
 1. Run `main.py`
