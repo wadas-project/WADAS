@@ -19,6 +19,7 @@
 
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 import torch
@@ -452,6 +453,176 @@ txt_animalclasses = {
             "Kuh",
         ],
     },
+    "DFv1.5": {
+        "fr": [
+            "bison",
+            "blaireau",
+            "bouquetin",
+            "castor",
+            "cerf",
+            "chacal doré",
+            "chamois",
+            "chat",
+            "chevre",
+            "chevreuil",
+            "chien",
+            "chien viverrin",
+            "daim",
+            "ecureuil",
+            "elan",
+            "equide",
+            "genette",
+            "glouton",
+            "herisson",
+            "lagomorphe",
+            "loup",
+            "loutre",
+            "lynx",
+            "mangouste",
+            "marmotte",
+            "micromammifere",
+            "mouflon",
+            "mouton",
+            "mustelide",
+            "oiseau",
+            "ours",
+            "porcepic",
+            "ragondin",
+            "rat musqué",
+            "raton laveur",
+            "renard",
+            "renard arctique",
+            "renne",
+            "sanglier",
+            "vache",
+        ],
+        "en": [
+            "bison",
+            "badger",
+            "ibex",
+            "beaver",
+            "red deer",
+            "golden jackal",
+            "chamois",
+            "cat",
+            "goat",
+            "roe deer",
+            "dog",
+            "raccoon dog",
+            "fallow deer",
+            "squirrel",
+            "moose",
+            "equid",
+            "genet",
+            "wolverine",
+            "hedgehog",
+            "lagomorph",
+            "wolf",
+            "otter",
+            "lynx",
+            "mongoose",
+            "marmot",
+            "micromammal",
+            "mouflon",
+            "sheep",
+            "mustelid",
+            "bird",
+            "bear",
+            "porcupine",
+            "nutria",
+            "muskrat",
+            "raccoon",
+            "fox",
+            "arctic fox",
+            "reindeer",
+            "wild boar",
+            "cow",
+        ],
+        "it": [
+            "bisonte",
+            "tasso",
+            "stambecco",
+            "castoro",
+            "cervo",
+            "sciacallo dorato",
+            "camoscio",
+            "gatto",
+            "capra",
+            "capriolo",
+            "cane",
+            "cane procione",
+            "daino",
+            "scoiattolo",
+            "alce",
+            "equide",
+            "genetta",
+            "ghiottone",
+            "riccio",
+            "lagomorfo",
+            "lupo",
+            "lontra",
+            "lince",
+            "mangusta",
+            "marmotta",
+            "micromammifero",
+            "muflone",
+            "pecora",
+            "mustelide",
+            "uccello",
+            "orso",
+            "istrice",
+            "nutria",
+            "ondatra",
+            "procione",
+            "volpe",
+            "volpe artica",
+            "renna",
+            "cinghiale",
+            "mucca",
+        ],
+        "de": [
+            "Bison",
+            "Dachs",
+            "Steinbock",
+            "Biber",
+            "Rothirsch",
+            "Goldschakal",
+            "Gämse",
+            "Katze",
+            "Ziege",
+            "Rehwild",
+            "Hund",
+            "Marderhund",
+            "Damwild",
+            "Eichhörnchen",
+            "Elch",
+            "Equide",
+            "Ginsterkatze",
+            "Vielfraß",
+            "Igel",
+            "Lagomorpha",
+            "Wolf",
+            "Otter",
+            "Luchs",
+            "Manguste",
+            "Murmeltier",
+            "Kleinsäuger",
+            "Mufflon",
+            "Schaf",
+            "Marder",
+            "Vogel",
+            "Bär",
+            "Stachelschwein",
+            "Nutria",
+            "Bisamratte",
+            "Waschbär",
+            "Fuchs",
+            "Polarfuchs",
+            "Rentier",
+            "Wildschwein",
+            "Kuh",
+        ],
+    },
 }
 
 
@@ -570,20 +741,44 @@ class OVMegaDetectorV6YOLO10(OVMegaDetectorV6):
         )
 
 
+def crop_square(img, xyxy):
+    """Crop a detection as squared as possible (rectangular when close to the image borders).
+
+    Same logic as the DeepFaune reference code, so that the animal is not distorted when the
+    crop is resized to the classifier input size.
+    """
+    x1, y1, x2, y2 = xyxy
+    xsize, ysize = x2 - x1, y2 - y1
+    if xsize > ysize:
+        y1 -= int((xsize - ysize) / 2)
+        y2 += int((xsize - ysize) / 2)
+    elif ysize > xsize:
+        x1 -= int((ysize - xsize) / 2)
+        x2 += int((ysize - xsize) / 2)
+    return img.crop(
+        (max(0, int(x1)), max(0, int(y1)), min(int(x2), img.width), min(int(y2), img.height))
+    )
+
+
 class Classifier:
     """Classifier class for classification model"""
 
     CROP_SIZE = 182
+    # Versions whose input size differs from CROP_SIZE
+    CROP_SIZE_BY_VERSION: ClassVar[dict] = {"DFv1.5": 224}
+    # Versions fed with squared crops instead of the bare detection box
+    SQUARE_CROP_VERSIONS: ClassVar[set] = {"DFv1.5"}
 
     def __init__(self, device, version="DFv1.2"):
         self.version = version
         self.model = OVModel(
             Path("classification", f"{version}_openvino_model", f"{version}.xml"), device
         )
+        crop_size = self.CROP_SIZE_BY_VERSION.get(version, self.CROP_SIZE)
         self.transforms = transforms.Compose(
             [
                 transforms.Resize(
-                    size=(self.CROP_SIZE, self.CROP_SIZE),
+                    size=(crop_size, crop_size),
                     interpolation=InterpolationMode.BICUBIC,
                     max_size=None,
                     antialias=None,
@@ -627,8 +822,12 @@ class Classifier:
         if results["detections"].xyxy.shape[0] == 0:
             return
         """Predict on a single image"""
+        square = self.version in self.SQUARE_CROP_VERSIONS
         tensor = torch.concatenate(
-            [self.preprocessImage(img.crop(xyxy)) for xyxy in results["detections"].xyxy],
+            [
+                self.preprocessImage(crop_square(img, xyxy) if square else img.crop(xyxy))
+                for xyxy in results["detections"].xyxy
+            ],
             axis=0,
         )
         return self.predictOnBatch(tensor, withsoftmax=withsoftmax)
