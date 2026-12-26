@@ -11,7 +11,7 @@ import torch
 import wadas_runtime as wadas
 from PIL import Image
 
-from wadas.ai.models import Classifier, OVMegaDetectorV5
+from wadas.ai.models import Classifier, OVMegaDetectorV5, crop_square, txt_animalclasses
 from wadas.ai.openvino_model import OVModel
 from wadas.ai.pipeline import DetectionPipeline
 from wadas.domain.ai_model import AiModel
@@ -547,3 +547,22 @@ def test_blur_edge_cases():
     blurred = AiModel.blur_bounding_box(img_array.copy(), boundary_bbox)
     assert blurred is not None
     assert blurred.shape == img_array.shape
+
+
+def test_dfv15_labels():
+    labels = txt_animalclasses["DFv1.5"]
+    assert {len(names) for names in labels.values()} == {40}
+    assert labels["en"].index("mongoose") == 23
+    assert labels["en"].index("arctic fox") == 36
+
+
+@pytest.mark.parametrize(
+    "xyxy, expected_size",
+    [
+        ((100, 100, 300, 200), (200, 200)),  # wide box, expanded vertically
+        ((100, 100, 200, 300), (200, 200)),  # tall box, expanded horizontally
+        ((0, 100, 100, 300), (150, 200)),  # clipped at the left border
+    ],
+)
+def test_crop_square(xyxy, expected_size):
+    assert crop_square(Image.new("RGB", (640, 480)), xyxy).size == expected_size
