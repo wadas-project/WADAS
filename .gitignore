@@ -69,6 +69,7 @@ video_frames/
 *.gif
 #*.ico
 *.svg
+!powered_by/*.svg
 
 # DB backup directories
 *db_backup/
@@ -91,3 +92,7 @@ UI_settings.ini
 wadas_frontend/build
 wadas_webserver/frontend
 wadas_db
+wadas_new_db
+
+#AI agents
+.claude

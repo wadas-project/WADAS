@@ -28,4 +28,8 @@ The SLO association works, toghether with national and regional parks in Abruzzo
 <br/>With the hope that no other bear will ever perish in car accident.
 
 ### WADAS is powered by <br/>
-<a href="https://reolink.com/"><img src="https://github.com/stefanodellosa-personal/WADAS/blob/main/powered_by/reolink_logo.png" height="100"></a><a href="https://www.intel.com/content/www/us/en/products/details/processors/core-ultra.html"><img src="https://github.com/stefanodellosa-personal/WADAS/blob/main/powered_by/core-ultra-processor-family-badges-5-7-9-right.png" height="100"></a>
+<a href="https://reolink.com/"><img src="powered_by/reolink_logo.png" height="80"></a>&nbsp;
+<a href="https://www.intel.com/content/www/us/en/products/details/processors/core-ultra.html"><img src="powered_by/core-ultra-processor-family-badges-5-7-9-right.png" height="80"></a>&nbsp;
+<a href="https://www.univaq.it/"><img src="powered_by/logo-univaq.svg" alt="University of L'Aquila" height="80"></a>&nbsp;
+<a href="https://www.salviamolorso.it/en/"><img src="powered_by/uploaded-salviamolorso_logo_quadrato-300x300.png" alt="Salviamo L'Orso" height="80"></a>&nbsp;
+<a href="https://www.parcoabruzzo.it/"><img src="powered_by/pnalm_final-238x300.png" alt="Parco Nazionale d'Abruzzo, Lazio e Molise" height="80"></a>

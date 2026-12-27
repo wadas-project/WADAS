@@ -1,7 +1,0 @@
-torch
-torchvision
-torchaudio
-intel-npu-acceleration-library
-PytorchWildlife
-ipykernel
-timm
