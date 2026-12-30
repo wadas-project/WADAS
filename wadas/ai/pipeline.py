@@ -121,18 +121,21 @@ class DetectionPipeline:
         return OVMegaDetectorV5.download_model(force) and Classifier.download_model(force)
 
     def filter_animal_detections(self, results):
-        """Method to filter out non-animal detections from results."""
-        animal_idx = np.where(results["detections"].class_id == self.animal_class_idx)
-        # Filter out the non-animal detections
-        results["labels"] = [
-            label
-            for label, class_id in zip(results["labels"], results["detections"].class_id)
-            if class_id == self.animal_class_idx
-        ]
-        results["detections"].xyxy = results["detections"].xyxy[animal_idx]
-        results["detections"].confidence = results["detections"].confidence[animal_idx]
-        results["detections"].class_id = results["detections"].class_id[animal_idx]
-        return results
+        """Method to filter out non-animal detections from results.
+
+        A new dictionary is returned, as the original results are still needed to blur
+        non-animal detections."""
+
+        detections = results["detections"]
+        return {
+            **results,
+            "detections": detections[detections.class_id == self.animal_class_idx],
+            "labels": [
+                label
+                for label, class_id in zip(results["labels"], detections.class_id)
+                if class_id == self.animal_class_idx
+            ],
+        }
 
     def run_detection(self, img: Image, detection_threshold: float, filter_animals: bool = True):
         """Method to run detection model on provided image."""
