@@ -189,33 +189,26 @@ class DialogFTPCameras(QDialog, Ui_DialogFTPCameras):
                                         DataBase.update_camera(camera)
 
                                 # Check if ftp folder has been changed
-                                camera_changed = False
                                 if os.path.dirname(camera.ftp_folder) != FTPsServer.ftps_server.ftp_dir:
                                     camera.ftp_folder = os.path.join(FTPsServer.ftps_server.ftp_dir, cur_ui_id)
-                                    camera_changed = True
 
-                                # Check if password has been changed
-
-                                if cur_pass:= self.get_camera_pass(i):
-                                    credentials = keyring.get_credential(
-                                        f"WADAS_FTP_camera_{camera.id}", ""
-                                    )
-                                    if credentials and (
-                                        credentials.username != cur_ui_id
-                                        or credentials.password != cur_pass
-                                    ):
-                                        camera_changed = True
-
-                                if camera_changed:
+                                # Store password if it has been changed or if missing on this system
+                                cur_pass = self.get_camera_pass(i)
+                                credentials = keyring.get_credential(
+                                    f"WADAS_FTP_camera_{camera.id}", ""
+                                )
+                                if (
+                                    not credentials
+                                    or credentials.username != cur_ui_id
+                                    or credentials.password != cur_pass
+                                ):
                                     self.add_camera_credentials(cur_ui_id, cur_pass)
-                                    # If user existed in ftp server, remove it.
-                                    if FTPsServer.ftps_server.has_user(cur_ui_id):
-                                        FTPsServer.ftps_server.remove_user(cur_ui_id)
-                                    # add modified/missing user.
-                                    # Add FTP Camera to FTP server users list
-                                    self.add_camera_to_ftp_server(cur_ui_id, camera.ftp_folder,
-                                                                  cur_pass)
-                                    break
+
+                                # FTP server has just been created without users, hence all
+                                # the cameras have to be added, including the unmodified ones.
+                                self.add_camera_to_ftp_server(cur_ui_id, camera.ftp_folder,
+                                                              cur_pass)
+                                break
                     if not found:
                         # If camera id is not in cameras list, then is new or modified
                         camera_pass = self.get_camera_pass(i)
