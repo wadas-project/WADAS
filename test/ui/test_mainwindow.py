@@ -1,8 +1,14 @@
 import logging
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
 
+from wadas.domain.operation_mode import OperationMode
+from wadas.domain.test_model_mode import (
+    TestModelMode as ModelTestMode,  # Not a test class
+)
 from wadas.ui.mainwindow import MainWindow
 
 
@@ -76,3 +82,67 @@ def test_mainwindow_actions_enabled(qtbot, mock_mainwindow_dependencies, mock_no
     # By default, Run is disabled because no mode is selected.
     assert window.ui.actionRun.isEnabled() is False
     assert window.ui.actionStop.isEnabled() is False
+
+
+def test_interrupt_without_run(qtbot, mock_mainwindow_dependencies, mock_notifier_state):
+    """Test that there is nothing to interrupt before the first run."""
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert window.is_run_in_progress() is False
+    window.interrupt_thread()
+
+
+def test_new_run_refused_until_previous_ends(
+    qtbot, mock_mainwindow_dependencies, mock_notifier_state, monkeypatch
+):
+    """Test Run, Run again while in progress, Stop and Run again, with real threads."""
+    started, release = threading.Event(), threading.Event()
+
+    def process_input(mode):
+        """Keep working after the stop request, until released."""
+        started.set()
+        while not (mode.check_for_termination_requests() and release.is_set()):
+            time.sleep(0.01)
+
+    monkeypatch.setattr(ModelTestMode, "_process_input", process_input)
+    monkeypatch.setattr(OperationMode, "cur_operation_mode", None)
+    monkeypatch.setattr(
+        OperationMode, "cur_operation_mode_type", OperationMode.OperationModeTypes.TestModelMode
+    )
+    monkeypatch.setattr(MainWindow, "check_models", lambda self: True)
+    monkeypatch.setattr(MainWindow, "check_notification_enablement", lambda self: True)
+    monkeypatch.setattr(
+        MainWindow, "test_model_mode_input_dialog", lambda self: ("", "a.jpg", False)
+    )
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    try:
+        window.run()
+        assert started.wait(5)
+        first_mode, first_thread = OperationMode.cur_operation_mode, window.thread
+        assert window.is_run_in_progress() is True
+
+        # Neither while running nor while stopping a new run can replace the current one
+        window.run()
+        window.interrupt_thread()
+        window.run()
+        assert OperationMode.cur_operation_mode is first_mode
+        assert window.thread is first_thread
+        assert window.ui.actionRun.isEnabled() is False
+
+        release.set()
+        qtbot.waitUntil(lambda: not window.is_run_in_progress(), timeout=5000)
+        qtbot.waitUntil(window.ui.actionRun.isEnabled, timeout=5000)
+        window.interrupt_thread()  # Already ended: no effect
+
+        started.clear()
+        window.run()
+        assert started.wait(5)
+        assert window.thread is not first_thread
+        assert window.is_run_in_progress() is True
+    finally:
+        release.set()
+        window.interrupt_thread()
+        qtbot.waitUntil(lambda: not window.is_run_in_progress(), timeout=5000)
