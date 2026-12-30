@@ -228,8 +228,9 @@ class DialogFTPCameras(QDialog, Ui_DialogFTPCameras):
                         if self.db_enabled:
                             DataBase.insert_into_db(camera)
 
-            # Check for cameras old id (prior to modification) and remove them
-            orphan_cameras = (
+            # Check for cameras old id (prior to modification) and remove them.
+            # A tuple is needed, as cameras list is modified while removing them.
+            orphan_cameras = tuple(
                 camera
                 for camera in cameras
                 if camera.id not in ui_camera_id and camera.type == Camera.CameraTypes.FTP_CAMERA

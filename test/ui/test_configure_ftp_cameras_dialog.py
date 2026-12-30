@@ -203,3 +203,16 @@ def test_ok_with_added_and_removed_cameras(qtbot, ftp_setup):
     assert [camera.id for camera in cameras] == ["cam2", "cam3"]
     assert can_login("cam2", "pass2") and can_login("cam3", "pass3")
     assert not can_login("cam1", "pass1")
+
+
+def test_ok_with_adjacent_cameras_renamed(qtbot, ftp_setup):
+    """Test that no old ID is left when renaming cameras next to each other."""
+    dialog = DialogFTPCameras()
+    qtbot.addWidget(dialog)
+    dialog.findChild(QLineEdit, "lineEdit_camera_id_0").setText("new1")
+    dialog.findChild(QLineEdit, "lineEdit_camera_id_1").setText("new2")
+    dialog.accept_and_close()
+
+    assert [camera.id for camera in cameras] == ["new1", "new2"]
+    assert can_login("new1", "pass1") and can_login("new2", "pass2")
+    assert not can_login("cam1", "pass1") and not can_login("cam2", "pass2")
