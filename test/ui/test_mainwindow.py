@@ -9,6 +9,7 @@ from wadas.domain.operation_mode import OperationMode
 from wadas.domain.test_model_mode import (
     TestModelMode as ModelTestMode,  # Not a test class
 )
+from wadas.ui.error_message_dialog import WADASErrorMessage
 from wadas.ui.mainwindow import MainWindow
 
 
@@ -146,3 +147,31 @@ def test_new_run_refused_until_previous_ends(
         release.set()
         window.interrupt_thread()
         qtbot.waitUntil(lambda: not window.is_run_in_progress(), timeout=5000)
+
+
+@pytest.mark.parametrize("valid_telegram", [True, False])
+def test_missing_telegram_credentials_message(
+    qtbot, mock_mainwindow_dependencies, mock_notifier_state, monkeypatch, valid_telegram
+):
+    """Test that the user is informed when Telegram credentials are missing."""
+    shown = []
+    monkeypatch.setattr(
+        WADASErrorMessage, "exec", lambda self: shown.append((self.windowTitle(), self.text()))
+    )
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.load_status = {
+        "valid_email_keyring": True,
+        "valid_ftp_keyring": True,
+        "valid_whatsapp_keyring": True,
+        "valid_telegram_keyring": valid_telegram,
+    }
+    window.check_keyrings_status()
+
+    if valid_telegram:
+        assert shown == []
+    else:
+        assert len(shown) == 1
+        title, text = shown[0]
+        assert "Telegram" in title
+        assert "register or login" in text

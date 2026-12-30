@@ -966,10 +966,9 @@ class MainWindow(QMainWindow):
 
         if not self.load_status["valid_telegram_keyring"]:
             WADASErrorMessage(
-                self,
                 "Invalid Telegram configuration. ",
                 "Please register or login from Ai Model download dialog."
-            )
+            ).exec()
 
     def configure_ftp_cameras(self):
         """Method to trigger ftp cameras configuration dialog"""
