@@ -123,7 +123,7 @@ class TestModelMode(OperationMode):
 
         # Check if detection has returned results
         if not detected_img_path or not det_results:
-            self.execution_completed()
+            logger.info("No animal detected.")
             return
 
         # Since we don't have cameras in Test Model Mode,
@@ -170,25 +170,34 @@ class TestModelMode(OperationMode):
             self.update_info.emit()
 
     def run(self):
-        """WADAS test model operation mode"""
+        """WADAS test model operation mode.
+        Regardless of how the run ends, run_finished is emitted."""
+
+        try:
+            self._process_input()
+        except Exception as e:
+            logger.exception("Unexpected error, stopping the run.")
+            self.error_occurred.emit(f"Run stopped due to an unexpected error: {e}")
+        finally:
+            self.execution_completed()
+
+    def _process_input(self):
+        """Method to process the image or video provided by the user."""
 
         if not self.url and not self.file_path:
             logger.error("Missing required input. Aborting test model mode.")
-            self.execution_completed()
             return
 
         if self.tunnel_mode and not self.tunnel_mode_direction:
             logger.error(
                 "Unable to proceed with video processing without tunnel entrance direction."
             )
-            self.execution_completed()
             return
 
         # Initialize ai model
         # NOTE: tunnel mode has his own model initialization
         if not self.tunnel_mode:
             if not self.init_model():
-                self.execution_completed()
                 return
 
         self.check_for_termination_requests()
@@ -262,8 +271,6 @@ class TestModelMode(OperationMode):
                 det_results, detected_img_path = self.ai_model.process_image(img_path, True)
                 self.last_detection = detected_img_path
                 self.process_detected_results(img_path, det_results, detected_img_path)
-
-        self.execution_completed()
 
     def check_for_termination_requests(self):
         """Terminate current thread if interrupt request comes from Mainwindow."""

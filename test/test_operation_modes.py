@@ -2,9 +2,6 @@
 
 AI models, servers, db, notifiers and network are replaced by test doubles. Behaviour in case of
 errors with real db, port and thread is covered by test_operation_mode_robustness.py.
-
-Tests marked as xfail(strict=True) describe the correct behaviour of known defects: they start
-failing as soon as the defect is fixed, and the marker has to be removed then.
 """
 
 import io
@@ -921,7 +918,7 @@ def test_model_mode_process_detected_results_without_animals(doubles):
     mode = ModelTestMode()
     emitted = record(mode)
     mode.process_detected_results("a.jpg", None, None)
-    assert emitted == [("run_finished",)]
+    assert emitted == []  # Next video frames still have to be processed
     doubles.send.assert_not_called()
 
 
@@ -1065,11 +1062,42 @@ def test_model_mode_run_download_failure(model_mode, url):
     assert model_mode.emitted[-1] == ("run_finished",)
 
 
-@pytest.mark.xfail(
-    strict=True, raises=ValueError, reason="Known defect: unexpected errors do not end the run"
-)
-def test_model_mode_run_unexpected_error(model_mode):
+def test_model_mode_run_unexpected_error(model_mode, caplog):
     model_mode.mode.file_path = "a.jpg"
-    model_mode.mode.ai_model.process_image.side_effect = ValueError("corrupt image")
+    model_mode.mode.ai_model.process_image.side_effect = ValueError("bad inference")
     model_mode.mode.run()
-    assert model_mode.emitted[-1] == ("run_finished",)
+    assert model_mode.emitted == [
+        ("run_progress", 10),
+        ("error_occurred", "Run stopped due to an unexpected error: bad inference"),
+        ("run_finished",),
+    ]
+    assert "ValueError: bad inference" in caplog.text
+
+
+def test_model_mode_run_corrupt_image(tmp_path):
+    file = tmp_path / "corrupt.jpg"
+    file.write_bytes(b"not an image")
+    mode = ModelTestMode()
+    mode.ai_model = MagicMock()
+    mode.file_path = str(file)
+    emitted = record(mode)
+    mode.run()
+    assert [name for name, *_ in emitted] == ["run_progress", "error_occurred", "run_finished"]
+    mode.ai_model.process_image.assert_not_called()
+
+
+def test_model_mode_run_video_with_empty_frames(doubles):
+    """Frames without animals must not end the run before the last one is processed."""
+
+    mode = ModelTestMode()
+    mode.ai_model = MagicMock()
+    mode.ai_model.process_video.return_value = [
+        (None, None, "f1.jpg"),
+        (detections(0), "d2.jpg", "f2.jpg"),
+        (None, None, "f3.jpg"),
+    ]
+    mode.file_path = "a.mp4"
+    emitted = record(mode)
+    mode.run()
+    assert emitted == [("run_progress", 10), ("update_image", "d2.jpg"), ("run_finished",)]
+    doubles.send.assert_called_once()
