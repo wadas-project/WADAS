@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QDialogButtonBox
 
 from wadas.domain.ai_model import AiModel
 from wadas.ui.configure_ai_model_dialog import ConfigureAiModel
+from wadas.ui.error_message_dialog import WADASErrorMessage
 
 
 @pytest.fixture
@@ -81,3 +82,36 @@ def test_ai_model_dialog_save(qtbot, mock_ai_model_state, mock_notifier_state):
     # Verify AiModel updated
     assert AiModel.classification_threshold == 0.7
     assert AiModel.language == "it"
+
+
+@pytest.mark.parametrize("broken", [None, "detection", "classification"])
+def test_ai_model_dialog_unreadable_model_config(
+    qtbot, mock_ai_model_state, mock_notifier_state, monkeypatch, tmp_path, broken
+):
+    """Test that the user is informed when the configuration of a model cannot be read."""
+    for model_type, attribute in (
+        ("detection", "det_models_dir_path"),
+        ("classification", "class_models_dir_path"),
+    ):
+        model_dir = tmp_path / model_type / "model"
+        model_dir.mkdir(parents=True)
+        (model_dir / f"{model_type}_model.bin").touch()
+        config = "tunnel_mode: [" if model_type == broken else "tunnel_mode: true"
+        (model_dir / "config.yaml").write_text(config)
+        monkeypatch.setattr(
+            f"wadas.ui.configure_ai_model_dialog.{attribute}", tmp_path / model_type
+        )
+    shown = []
+    monkeypatch.setattr(WADASErrorMessage, "exec", lambda self: shown.append(self.text()))
+
+    dialog = ConfigureAiModel()
+    qtbot.addWidget(dialog)
+
+    if broken:
+        assert len(shown) == 1
+        assert f"{broken}_model" in shown[0]
+    else:
+        assert shown == []
+    # Models are listed even if their configuration cannot be read
+    assert dialog.ui.comboBox_detection_model_version.findText("detection_model") >= 0
+    assert dialog.ui.comboBox_classification_model_version.findText("classification_model") >= 0
