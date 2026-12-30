@@ -115,11 +115,13 @@ class TunnelMode(OperationMode):
             # Get tunnel associated to camera providing video
             camera_id = cur_media["camera_id"]
             for tunnel in Tunnel.tunnels:
+                if not tunnel.enabled:
+                    continue
                 if camera_id == tunnel.camera_entrance_1:
                     tunnel_entrance_direction = tunnel.entrance_1_direction
                     cur_tunnel = tunnel
                 elif camera_id == tunnel.camera_entrance_2:
-                    tunnel_entrance_direction = tunnel.entrance_1_direction
+                    tunnel_entrance_direction = tunnel.entrance_2_direction
                     cur_tunnel = tunnel
 
             if not tunnel_entrance_direction or not cur_tunnel:

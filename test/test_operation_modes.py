@@ -52,8 +52,10 @@ WOLF = {"id": 2, "classification": ["wolf", 0.8], "xyxy": [0, 0, 1, 1]}
 
 
 @pytest.fixture(autouse=True)
-def doubles(monkeypatch, tmp_path):
-    """Reset module level state and replace external collaborators."""
+def doubles(qapp, monkeypatch, tmp_path):
+    """Reset module level state and replace external collaborators.
+
+    qapp is needed as creating QObjects before the QApplication can crash the interpreter."""
 
     def reset():
         cameras.clear()
@@ -70,7 +72,8 @@ def doubles(monkeypatch, tmp_path):
     monkeypatch.setattr(om.FastAPIActuatorServer, "actuator_server", actuator_server)
     monkeypatch.setattr(om, "initialize_fastapi_logger", MagicMock())
     monkeypatch.setattr(om.Notifier, "send_notifications", send)
-    # QObject.thread() returns None without a running Qt application
+    # Modes run in a dedicated QThread, while tests call them from the main thread. There, under
+    # pytest, QObject.thread() was seen returning None or crashing (PySide6 6.8.0.2).
     no_stop = SimpleNamespace(isInterruptionRequested=lambda: False)
     monkeypatch.setattr(OperationMode, "thread", lambda self: no_stop)
     monkeypatch.setattr(Actuator, "actuators", {})
@@ -595,12 +598,12 @@ def test_actuate_without_cameras(doubles):
     doubles.db.insert_into_db.assert_not_called()
 
 
-@pytest.mark.xfail(strict=True, reason="Known defect: the last camera is used if none matches")
-def test_actuate_unknown_camera():
+def test_actuate_unknown_camera(caplog):
     actuator = make_actuator()
     cameras.append(make_camera("other", actuators=[actuator]))
     OperationMode().actuate(make_event(camera_id="removed"))
     actuator.actuate.assert_not_called()
+    assert "Camera removed not found" in caplog.text
 
 
 def test_delete_media(tmp_path):
@@ -838,7 +841,12 @@ def test_tunnel_process_media_skipped(tunnel, path, camera_id):
     tunnel.counter.assert_not_called()
 
 
-@pytest.mark.xfail(strict=True, reason="Known defect: direction of entrance 1 is always used")
+def test_tunnel_process_media_disabled_tunnel(tunnel):
+    tunnel.tunnel.enabled = False
+    TunnelMode()._process_media(media("a.mp4", "cam1"))
+    tunnel.counter.assert_not_called()
+
+
 def test_tunnel_process_media_entrance_2_direction(tunnel):
     tunnel.counter.return_value.process_tunnel_mode_video.return_value = None
     TunnelMode()._process_media(media("a.mp4", "cam2"))

@@ -367,20 +367,22 @@ class OperationMode(QObject):
     def actuate(self, detection_event: DetectionEvent):
         """Method to trigger actuators associated to the camera, when enabled"""
 
-        cur_camera = None
-        for cur_camera in cameras:
-            if cur_camera.id == detection_event.camera_id:
-                break
-        if cur_camera:
-            for actuator in cur_camera.actuators:
-                if actuator.enabled:
-                    actuation_event = ActuationEvent(
-                        actuator.id, get_precise_timestamp(), detection_event
-                    )
-                    logger.info("Running actuation for actuator %s.", actuator.id)
-                    actuator.actuate(actuation_event)
-                    # Insert actuation event into db, if enabled
-                    self._save_event(actuation_event)
+        cur_camera = next(
+            (camera for camera in cameras if camera.id == detection_event.camera_id), None
+        )
+        if not cur_camera:
+            logger.error("Camera %s not found, skipping actuation.", detection_event.camera_id)
+            return
+
+        for actuator in cur_camera.actuators:
+            if actuator.enabled:
+                actuation_event = ActuationEvent(
+                    actuator.id, get_precise_timestamp(), detection_event
+                )
+                logger.info("Running actuation for actuator %s.", actuator.id)
+                actuator.actuate(actuation_event)
+                # Insert actuation event into db, if enabled
+                self._save_event(actuation_event)
 
     def delete_media(self, media_file):
         """Method to delete media file handling possible exceptions."""

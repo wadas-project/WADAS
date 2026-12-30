@@ -8,7 +8,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QObject, QThread
 from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError
 
@@ -34,8 +34,10 @@ QUEUE_MODES = [
 
 
 @pytest.fixture(autouse=True)
-def clean_state(monkeypatch):
-    """Isolate the tests from the module level state."""
+def clean_state(qapp, monkeypatch):
+    """Isolate the tests from the module level state.
+
+    qapp is needed as creating QObjects before the QApplication can crash the interpreter."""
 
     def reset():
         cameras.clear()
@@ -47,6 +49,10 @@ def clean_state(monkeypatch):
     monkeypatch.setattr(FTPsServer, "ftps_server", None)
     monkeypatch.setattr(operation_mode_module.FastAPIActuatorServer, "actuator_server", None)
     monkeypatch.setattr(OperationMode, "init_model", lambda self: True)
+    # Modes run in a dedicated QThread, while tests call them from the main thread. There, under
+    # pytest, QObject.thread() was seen returning None or crashing (PySide6 6.8.0.2).
+    no_stop = SimpleNamespace(isInterruptionRequested=lambda: False)
+    monkeypatch.setattr(OperationMode, "thread", lambda self: no_stop)
     yield
     reset()
 
@@ -129,6 +135,7 @@ def test_stop_request_ends_the_run_once(mode_class, monkeypatch):
 def test_stop_with_real_thread(monkeypatch, qtbot):
     """Same wiring as MainWindow: the thread must terminate after a stop request."""
 
+    monkeypatch.setattr(OperationMode, "thread", QObject.thread)
     mode = AnimalDetectionAndClassificationMode()
     started = threading.Event()
     monkeypatch.setattr(mode, "_initialize_cameras", started.set)
