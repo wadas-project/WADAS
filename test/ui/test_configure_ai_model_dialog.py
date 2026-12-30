@@ -115,3 +115,35 @@ def test_ai_model_dialog_unreadable_model_config(
     # Models are listed even if their configuration cannot be read
     assert dialog.ui.comboBox_detection_model_version.findText("detection_model") >= 0
     assert dialog.ui.comboBox_classification_model_version.findText("classification_model") >= 0
+
+
+@pytest.mark.parametrize(
+    "detection, classification, expected_detection, expected_classification",
+    [
+        ("CPU", "GPU", "CPU", "GPU"),
+        ("GPU", "NPU", "GPU", "auto"),
+        ("NPU", "GPU", "auto", "GPU"),
+        ("NPU", "NPU", "auto", "auto"),
+    ],
+)
+def test_ai_model_dialog_unavailable_devices(
+    qtbot,
+    mock_ai_model_state,
+    mock_notifier_state,
+    monkeypatch,
+    detection,
+    classification,
+    expected_detection,
+    expected_classification,
+):
+    """Test that only the devices not available on the system (NPU) are replaced with auto."""
+    monkeypatch.setattr(AiModel, "detection_device", detection)
+    monkeypatch.setattr(AiModel, "classification_device", classification)
+    dialog = ConfigureAiModel()
+    qtbot.addWidget(dialog)
+    assert dialog.ui.comboBox_detection_dev.currentText() == expected_detection
+    assert dialog.ui.comboBox_class_dev.currentText() == expected_classification
+
+    dialog.accept_and_close()
+    assert AiModel.detection_device == expected_detection
+    assert AiModel.classification_device == expected_classification

@@ -98,7 +98,7 @@ class ConfigureAiModel(QDialog, Ui_DialogConfigureAi):
         if AiModel.classification_device in self.available_ai_devices:
             self.ui.comboBox_class_dev.setCurrentText(AiModel.classification_device)
         else:
-            self.ui.comboBox_detection_dev.setCurrentText("auto")
+            self.ui.comboBox_class_dev.setCurrentText("auto")
         # Tunnel Mode Tab
         if AiModel.tunnel_mode_detection_device in self.available_ai_devices:
             self.ui.comboBox_detection_device_tunnel_mode.setCurrentText(AiModel.tunnel_mode_detection_device)
