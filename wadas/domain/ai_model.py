@@ -489,8 +489,11 @@ class AiModel:
 
         return str(snapshot_path)
 
-    def process_video(self, video_path, save_detection_image: bool):
-        """Method to run detection model on provided video."""
+    def process_video(self, video_path, save_detection_image: bool, stop_requested=None):
+        """Method to run detection model on provided video.
+
+        Only frames with detected animals are returned. The optional stop_requested function
+        is called before processing each frame: when it returns True, processing ends."""
 
         logger.debug("Selected detection device: %s", AiModel.detection_device)
 
@@ -498,6 +501,9 @@ class AiModel:
         video_filename = os.path.basename(video_path)
 
         for frame, frame_count in self.get_video_frames(video_path):
+
+            if stop_requested and stop_requested():
+                return
 
             results = self.detection_pipeline.run_detection(
                 frame, AiModel.detection_threshold, filter_animals=False

@@ -5,6 +5,7 @@ import logging
 import socket
 import sqlite3
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +23,9 @@ from wadas.domain.detection_event import DetectionEvent
 from wadas.domain.ftp_camera import FTPCamera
 from wadas.domain.ftps_server import FTPsServer
 from wadas.domain.operation_mode import OperationMode
+from wadas.domain.test_model_mode import (
+    TestModelMode as ModelTestMode,  # Not a test class
+)
 from wadas.domain.tunnel_mode import TunnelMode
 from wadas.domain.utils import get_precise_timestamp
 
@@ -151,6 +155,37 @@ def test_stop_with_real_thread(monkeypatch, qtbot):
     assert thread.wait(5000)
     assert finished == [True]
     assert errors == []
+
+
+def test_model_mode_stop_with_real_thread(monkeypatch, qtbot):
+    """Stop interrupts a video in progress, and run_finished comes after the processing."""
+
+    monkeypatch.setattr(OperationMode, "thread", QObject.thread)
+    mode = ModelTestMode()
+    mode.file_path = "a.mp4"
+    started, events = threading.Event(), []
+
+    def process_video(path, save, stop_requested):
+        """Endless video without animals."""
+
+        while not stop_requested():
+            started.set()
+            time.sleep(0.01)
+        events.append("processing ended")
+        return iter(())
+
+    mode.ai_model = SimpleNamespace(process_video=process_video)
+    mode.run_finished.connect(lambda: events.append("run_finished"))
+    thread = QThread()
+    mode.moveToThread(thread)
+    thread.started.connect(mode.run)
+    mode.run_finished.connect(thread.quit)
+    with qtbot.waitSignal(thread.finished, timeout=10000):
+        thread.start()
+        assert started.wait(5)
+        thread.requestInterruption()
+    assert thread.wait(5000)
+    assert events == ["processing ended", "run_finished"]
 
 
 def test_cleanup_error_does_not_prevent_run_finished(monkeypatch):

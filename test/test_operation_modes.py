@@ -954,13 +954,67 @@ def test_model_mode_process_video_in_tunnel_mode(monkeypatch):
     assert [args[0] for name, *args in emitted if name == "update_image"] == ["1.jpg", "2.jpg"]
 
 
-@pytest.mark.parametrize("requested", [True, False])
-def test_model_mode_check_for_termination_requests(monkeypatch, requested):
+def test_model_mode_stop_before_processing(model_mode, monkeypatch):
+    request_stop(model_mode.mode, monkeypatch)
+    model_mode.mode.file_path = "a.jpg"
+    model_mode.mode.run()
+    assert model_mode.emitted == [("run_finished",)]
+    assert model_mode.calls.mock_calls == []
+
+
+def test_model_mode_stop_before_classification(monkeypatch, doubles):
+    mode = ModelTestMode()
+    mode.ai_model = MagicMock()
+    request_stop(mode, monkeypatch)
+    mode.process_detected_results("a.jpg", detections(), "d.jpg")
+    mode.ai_model.classify.assert_not_called()
+    doubles.send.assert_not_called()
+
+
+def test_model_mode_stop_tunnel_video(monkeypatch):
+    counter = MagicMock()
+    counter.return_value.process_video_demo.return_value = ["1.jpg", "2.jpg", "3.jpg"]
+    monkeypatch.setattr(tmm, "ObjectCounter", counter)
     mode = ModelTestMode()
     emitted = record(mode)
-    request_stop(mode, monkeypatch, requested)
-    mode.check_for_termination_requests()
-    assert emitted == ([("run_finished",)] if requested else [])
+    monkeypatch.setattr(
+        mode, "check_for_termination_requests", MagicMock(side_effect=[False, True])
+    )
+    mode.process_video_in_tunnel_mode("model", "a.mp4", TrackingRegion.UP)
+    assert emitted == [("update_image", "1.jpg"), ("update_info",)]
+
+
+def test_model_mode_stop_video_download(monkeypatch, tmp_path):
+    response = MagicMock()
+    response.__enter__.return_value.iter_content.return_value = [b"ab", b"cd"]
+    monkeypatch.setattr(tmm.requests, "get", MagicMock(return_value=response))
+    mode = ModelTestMode()
+    monkeypatch.setattr(
+        mode, "check_for_termination_requests", MagicMock(side_effect=[False, True])
+    )
+    assert mode._get_video_from_url("https://example.com/a.mp4") is None
+    assert list((tmp_path / "test_model_media").iterdir()) == []  # Partial file removed
+
+
+@pytest.mark.parametrize("animals", [0, 1])
+def test_ai_model_process_video_stop(monkeypatch, tmp_path, animals):
+    """Stop must work also when no frame contains animals, i.e. nothing is returned."""
+
+    for folder in ("video_frames", "detection_output"):
+        (tmp_path / folder).mkdir()
+    model = AiModel.__new__(AiModel)  # Skip models loading
+    model.detection_pipeline = MagicMock()
+    model.detection_pipeline.filter_animal_detections.side_effect = lambda _: detections(animals)
+    frames = [(Image.new("RGB", (4, 4)), i) for i in range(5)]
+    monkeypatch.setattr(model, "get_video_frames", lambda path: iter(frames))
+    monkeypatch.setattr(AiModel, "blur_non_animal_detections", False)
+
+    stop = MagicMock(side_effect=[False, False, True])
+    assert len(list(model.process_video("a.mp4", True, stop))) == 2 * animals
+    assert model.detection_pipeline.run_detection.call_count == 2
+    # Without the function, all the frames are processed
+    assert len(list(model.process_video("a.mp4", True))) == 5 * animals
+    assert model.detection_pipeline.run_detection.call_count == 2 + 5
 
 
 @pytest.fixture
@@ -1026,7 +1080,9 @@ def test_model_mode_run_image(model_mode, attribute, value, local):
 def test_model_mode_run_video(model_mode, attribute, value, local):
     setattr(model_mode.mode, attribute, value)
     model_mode.mode.run()
-    model_mode.mode.ai_model.process_video.assert_called_once_with(local, True)
+    model_mode.mode.ai_model.process_video.assert_called_once_with(
+        local, True, model_mode.mode.check_for_termination_requests
+    )
     assert [call.args for call in model_mode.calls.process_detected_results.call_args_list] == [
         ("f1", "r1", "d1.jpg"),
         ("f2", "r2", "d2.jpg"),
