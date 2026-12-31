@@ -340,7 +340,10 @@ class AiModel:
             save_snapshot (bool): Whether to save a snapshot of the first detection.
 
         Returns:
-            tuple: (tracked_animals, output_video_path, snapshot_path)
+            tuple: (tracked_animals, output_video_path, snapshot_path, animals_count)
+                output_video_path is empty if no animal is found in the entire video.
+                animals_count is the number of tracked animals with classification, otherwise
+                the highest number of animals detected in a single frame.
         """
 
         logger.debug("Selected detection device: %s", AiModel.detection_device)
@@ -379,7 +382,7 @@ class AiModel:
             if not any(classification_lists):
                 # No animal classified in entire video, abort processing.
                 logger.info("No animal classified.")
-                return [], "", ""
+                return [], "", "", 0
 
             for frame, detected_animals, classified_animals in zip(
                 frames, detection_lists, classification_lists
@@ -417,14 +420,26 @@ class AiModel:
                     snapshot_saved = True
                     logger.debug("First animal classification saved: %s", snapshot_path)
 
+            animals_count = len(
+                {animal["id"] for frame_animals in tracked_animals for animal in frame_animals}
+            )
+
             if preview_frames:
                 logger.info("Saving classification video...")
                 output_video_path = (
                     Path("classification_output") / f"{Path(video_path).stem}_classified.mp4"
                 )
         else:
+            animals_count = max(
+                (len(results["detections"]) for results in filtered_detection_lists), default=0
+            )
+            if not animals_count:
+                # No animal detected in entire video, abort processing.
+                logger.info("No animal detected in video.")
+                return [], "", "", 0
+
             # Save detection frames
-            if len(filtered_detection_lists) and save_processed_video:
+            if save_processed_video:
                 for frame, filtered_detection_results, original_detection_results in zip(
                     frames, filtered_detection_lists, detection_lists
                 ):
@@ -439,7 +454,11 @@ class AiModel:
                     preview_frames.append(detection_frame if detection_frame is not None else frame)
 
                     # Save snapshot of first detection
-                    if save_snapshot and not snapshot_saved and filtered_detection_results:
+                    if (
+                        save_snapshot
+                        and not snapshot_saved
+                        and len(filtered_detection_results["detections"])
+                    ):
                         snapshot_path = self._save_detection_snapshot(
                             video_path=video_path, frame=detection_frame, classification=False
                         )
@@ -455,7 +474,7 @@ class AiModel:
         if preview_frames and save_processed_video:
             self.save_preview_video(preview_frames, output_video_path)
 
-        return tracked_animals, str(output_video_path), snapshot_path
+        return tracked_animals, str(output_video_path), snapshot_path, animals_count
 
     def _save_detection_snapshot(self, video_path, frame, classification=True):
         """Save a snapshot of the first detection.

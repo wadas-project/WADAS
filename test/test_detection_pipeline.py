@@ -79,9 +79,10 @@ def test_short_video(pipeline, monkeypatch, frames, classification):
     monkeypatch.setattr(model, "get_video_frames", lambda path: ((IMAGE, i) for i in range(frames)))
     saved = []
     monkeypatch.setattr(model, "save_preview_video", lambda images, path: saved.extend(images))
-    tracked, video_path, _ = model.process_video_offline(
+    tracked, video_path, _, count = model.process_video_offline(
         "a.mp4", classification=classification, save_processed_video=True
     )
     assert len(saved) == frames
     assert video_path.endswith("_classified.mp4" if classification else "_detected.mp4")
     assert len(tracked) == (frames if classification else 0)
+    assert count == 1

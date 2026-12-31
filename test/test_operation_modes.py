@@ -466,7 +466,7 @@ def test_detect_video(doubles, classification):
     mode.is_notifier_enabled = True
     mode.ai_model = MagicMock()
     frames = [[{"id": 1}, {"id": 2}], [{"id": 1}, {"id": None}]]
-    mode.ai_model.process_video_offline.return_value = (frames, "out.mp4", "snapshot.jpg")
+    mode.ai_model.process_video_offline.return_value = (frames, "out.mp4", "snapshot.jpg", 2)
     mode.ai_model.classification_from_video_tracking.return_value = [BEAR, WOLF]
     event = mode._detect(media("a.mp4"))
     mode.ai_model.process_video_offline.assert_called_once_with(
@@ -475,7 +475,7 @@ def test_detect_video(doubles, classification):
         save_processed_video=True,
         save_snapshot=True,
     )
-    assert event.detected_animals["count"] == 2  # Distinct tracked ids
+    assert event.detected_animals["count"] == 2
     assert event.detection_media_path == ("" if classification else "out.mp4")
     assert event.classification_media_path == ("out.mp4" if classification else "")
     assert event.classified_animals == [BEAR, WOLF]
@@ -488,7 +488,7 @@ def test_detect_video(doubles, classification):
 def test_detect_video_without_output(doubles):
     mode = AnimalDetectionAndClassificationMode()
     mode.ai_model = MagicMock()
-    mode.ai_model.process_video_offline.return_value = ([], "", "")
+    mode.ai_model.process_video_offline.return_value = ([], "", "", 0)
     assert mode._detect(media("a.mp4")) is None
     doubles.db.insert_into_db.assert_not_called()
 
