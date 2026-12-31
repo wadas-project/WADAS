@@ -111,9 +111,12 @@ def test_alerts_only_with_animals(qapp, detect, monkeypatch, animals, alerts):
         assert db.insert_into_db.call_args[0][0].detected_animals["count"] == max(animals)
 
 
-@pytest.mark.parametrize("empty_frames, count", [(3, 1), (12, 2)])
-def test_classified_animal_coming_back(detect, monkeypatch, empty_frames, count):
-    """Test that an animal seen again is a new one only after a long absence."""
+@pytest.mark.parametrize(
+    "fps, empty_frames, count", [(1, 3, 1), (1, 12, 2), (5, 12, 1), (5, 50, 1), (5, 52, 2)]
+)
+def test_classified_animal_coming_back(detect, monkeypatch, fps, empty_frames, count):
+    """Test that an animal seen again is a new one only after 10 seconds, whatever the fps."""
+    monkeypatch.setattr(AiModel, "video_fps", fps)
     animals = [1] + [0] * empty_frames + [1]
     model = detect([make_results(number) for number in animals])
     classified = [

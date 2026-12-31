@@ -46,6 +46,7 @@ class AiModel:
     detection_threshold = 0.5
     language = "en"
     video_fps = 1
+    max_missed_seconds = 10  # Animals missing for longer are considered as new ones
     distributed_inference = False
     detection_model_version = "MDV5-yolov5"
     classification_model_version = "DFv1.2"
@@ -349,7 +350,7 @@ class AiModel:
         logger.debug("Selected detection device: %s", AiModel.detection_device)
 
         logger.info("Running detection on video %s ...", video_path)
-        tracker = ObjectTracker(max_missed=10)
+        tracker = ObjectTracker(max_missed=self.max_missed_seconds * self.video_fps)
 
         frames = tuple(frame for frame, _ in self.get_video_frames(video_path))
         tracked_animals = []
