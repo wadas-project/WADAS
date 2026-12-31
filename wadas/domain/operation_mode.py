@@ -59,7 +59,7 @@ class OperationMode(QObject):
     cur_operation_mode = None
     cur_operation_mode_type = None  # We need this separately as object is deleted after op_mode run
     cur_custom_classification_species = []
-    custom_target_species = ()  # Set by the modes looking for specific species
+    custom_target_species = None  # Set by the modes looking for specific species
 
     # Signals
     update_image = Signal(object)

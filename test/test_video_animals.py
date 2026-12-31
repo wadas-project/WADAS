@@ -140,10 +140,11 @@ def test_classified_animal_coming_back(detect, monkeypatch, fps, empty_frames, c
 
 
 @pytest.mark.parametrize(
-    "target, snapshot_frame", [("wolf", 3), ("bear", 1), ("chamois", 1)], ids=str
+    "target, snapshots", [("wolf", [3]), ("bear", [1]), ("chamois", [])], ids=str
 )
-def test_snapshot_shows_target_species(qapp, detect, monkeypatch, target, snapshot_frame):
-    """Test that the notified image is the first one with a target species, if any."""
+def test_only_target_species_notified(qapp, detect, monkeypatch, target, snapshots):
+    """Test that snapshot, notification and actuation are only done for target species.
+    The snapshot is the first frame with any of them."""
     monkeypatch.setattr(DataBase, "get_enabled_db", lambda: None)
     frames = [[], ["bear"], ["bear"], ["bear", "wolf"], ["wolf"], ["bear"]]
     model = detect([make_results(len(species)) for species in frames])
@@ -163,7 +164,12 @@ def test_snapshot_shows_target_species(qapp, detect, monkeypatch, target, snapsh
     mode = CustomClassificationMode([target])
     mode.ai_model = model
     mode.is_notifier_enabled = True
-    event = mode._detect({"media_path": "a.mp4", "camera_id": "cam"})
-    assert event.preview_image == "snapshot.jpg"
-    assert model.snapshots[-1] == snapshot_frame  # Snapshots are saved in the same file
-    assert {a["classification"][0] for a in event.classified_animals} == {"bear", "wolf"}
+    for name in ("send_notification", "actuate", "check_for_termination_requests"):
+        monkeypatch.setattr(mode, name, MagicMock())
+
+    mode._process_media({"media_path": "a.mp4", "camera_id": "cam"})
+
+    assert model.snapshots == snapshots
+    assert mode.send_notification.call_count == mode.actuate.call_count == len(snapshots)
+    if snapshots:
+        assert mode.send_notification.call_args[0][0].preview_image == "snapshot.jpg"
