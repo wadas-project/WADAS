@@ -109,3 +109,27 @@ def test_alerts_only_with_animals(qapp, detect, monkeypatch, animals, alerts):
     assert mode.actuate.call_count == alerts
     if alerts:
         assert db.insert_into_db.call_args[0][0].detected_animals["count"] == max(animals)
+
+
+@pytest.mark.parametrize("empty_frames, count", [(3, 1), (12, 2)])
+def test_classified_animal_coming_back(detect, monkeypatch, empty_frames, count):
+    """Test that an animal seen again is a new one only after a long absence."""
+    animals = [1] + [0] * empty_frames + [1]
+    model = detect([make_results(number) for number in animals])
+    classified = [
+        [
+            {
+                "id": 0,
+                "classification": ["bear", np.float32(0.9)],
+                "class_probs": {"bear": 0.9},
+                "xyxy": [60, 60, 90, 90],
+            }
+        ]
+        * number
+        for number in animals
+    ]
+    monkeypatch.setattr(model.detection_pipeline, "classify", lambda *args: classified)
+    tracked, _, _, animals_count = model.process_video_offline("a.mp4", True, True, True)
+    assert animals_count == count
+    assert len(tracked) == 2  # Frames without animals do not affect the results
+    assert len(model.saved) == len(animals)

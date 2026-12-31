@@ -394,6 +394,8 @@ class AiModel:
                 if not classified_animals:
                     # No animal detected in current frame, keep original frame for video dump
                     classified_frame = frame
+                    # Let the tracker forget the animals which are missing for too long
+                    tracker.update([], (frame.height, frame.width))
                 else:
                     array_ = np.array(frame)
                     tracked_animal = tracker.update(classified_animals, array_.shape[:2])

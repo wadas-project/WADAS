@@ -57,3 +57,29 @@ def test_object_tracker_update():
     assert "id" in updated_tracks[0]
     assert "classification" in updated_tracks[0]
     assert "xyxy" in updated_tracks[0]
+
+
+def make_detection(x, **class_probs):
+    return {"xyxy": [x, 0, x + 100, 100], "class_probs": class_probs}
+
+
+def test_object_tracker_animal_joining_later():
+    """Test that an animal joining tracked ones gets its own id and classification."""
+    ot = ObjectTracker()
+    bear = make_detection(0, bear=0.9, wolf=0.1)
+    wolf = make_detection(600, bear=0.1, wolf=0.9)
+    ot.update([bear], (1000, 1000))
+    for _ in range(2):
+        tracks = ot.update([bear, wolf], (1000, 1000))
+        assert {t["id"]: t["classification"][0] for t in tracks} == {0: "bear", 1: "wolf"}
+
+
+def test_object_tracker_ids_not_reused():
+    """Test that new animals do not get the ids of the lost ones."""
+    ot = ObjectTracker(max_missed=2)
+    animals = [make_detection(0, bear=0.9), make_detection(600, bear=0.9)]
+    assert [t["id"] for t in ot.update(animals, (1000, 1000))] == [0, 1]
+    for _ in range(3):
+        ot.update([], (1000, 1000))
+    assert ot.trackers == {}
+    assert [t["id"] for t in ot.update(animals, (1000, 1000))] == [2, 3]
