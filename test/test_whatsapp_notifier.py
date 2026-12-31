@@ -297,3 +297,28 @@ def test_send_whatsapp_message_with_video_preview(mock_file, mock_is_video, mock
     message_caption = call_args[1]["json"]["image"]["caption"]
     assert "preview image" in message_caption
     assert "WADAS web interface" in message_caption
+
+
+@patch("wadas.domain.whatsapp_notifier.keyring.get_credential")
+@patch("wadas.domain.whatsapp_notifier.requests.post")
+@patch("builtins.open", new_callable=mock_open, read_data=b"fake_image_data")
+def test_text_sent_when_image_message_fails(mock_file, mock_post, mock_cred, whatsapp_notifier):
+    """Test that only the recipients not receiving the image get the text message."""
+    upload = MagicMock(status_code=200)
+    upload.json.return_value = {"id": "media_id_123"}
+    failure, success = MagicMock(status_code=400, text="Error"), MagicMock(status_code=200)
+    mock_post.side_effect = [upload, failure, success, success]
+
+    event = MagicMock(spec=DetectionEvent)
+    event.camera_id = "camera_1"
+    event.classification = None
+    event.detection_media_path = "/path/to/image.jpg"
+    event.preview_image = None
+
+    with patch("wadas.domain.whatsapp_notifier.logger.error") as mock_error:
+        whatsapp_notifier.send_whatsapp_message(event)
+
+    sent = [(c[1]["json"]["to"], c[1]["json"]["type"]) for c in mock_post.call_args_list[1:]]
+    assert sent == [("+1234567890", "image"), ("+1234567890", "text"), ("+0987654321", "image")]
+    message, *args = mock_error.call_args[0]
+    assert message % tuple(args) == "Failed to send WhatsApp image: 400, Error. Sending text only."
