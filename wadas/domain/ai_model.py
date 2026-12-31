@@ -330,7 +330,12 @@ class AiModel:
         return classified_animals
 
     def process_video_offline(
-        self, video_path, classification=True, save_processed_video=False, save_snapshot=False
+        self,
+        video_path,
+        classification=True,
+        save_processed_video=False,
+        save_snapshot=False,
+        snapshot_species=(),
     ):
         """Method to run detection model on provided video.
 
@@ -339,6 +344,8 @@ class AiModel:
             classification (bool): Whether to run classification.
             save_processed_video (bool): Whether to save the processed video.
             save_snapshot (bool): Whether to save a snapshot of the first detection.
+            snapshot_species: Species to look for in classified frames: the snapshot is the first
+                frame with any of them, otherwise the first one with a classified animal.
 
         Returns:
             tuple: (tracked_animals, output_video_path, snapshot_path, animals_count)
@@ -373,6 +380,7 @@ class AiModel:
         output_video_path = ""
         snapshot_path = None
         snapshot_saved = False  # Flag to save only the first detection/classification image
+        species_snapshot_saved = False  # Same as above, for the species to look for
 
         if classification:
             logger.info("Running classification on video %s ...", video_path)
@@ -415,13 +423,23 @@ class AiModel:
                         )
                     preview_frames.append(classified_frame if classified_frame else frame)
 
-                # Save snapshot of first classification
-                if save_snapshot and not snapshot_saved and classified_animals and classified_frame:
+                # Save snapshot of first classification, replaced by the first one with the
+                # species to look for (if any)
+                has_species = any(
+                    animal["classification"][0] in snapshot_species for animal in classified_animals
+                )
+                if (
+                    save_snapshot
+                    and classified_animals
+                    and classified_frame
+                    and (not snapshot_saved or (has_species and not species_snapshot_saved))
+                ):
                     snapshot_path = self._save_detection_snapshot(
                         video_path=video_path, frame=classified_frame, classification=True
                     )
                     snapshot_saved = True
-                    logger.debug("First animal classification saved: %s", snapshot_path)
+                    species_snapshot_saved = has_species
+                    logger.debug("Animal classification snapshot saved: %s", snapshot_path)
 
             animals_count = len(
                 {animal["id"] for frame_animals in tracked_animals for animal in frame_animals}

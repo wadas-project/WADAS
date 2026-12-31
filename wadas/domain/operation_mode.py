@@ -59,6 +59,7 @@ class OperationMode(QObject):
     cur_operation_mode = None
     cur_operation_mode_type = None  # We need this separately as object is deleted after op_mode run
     cur_custom_classification_species = []
+    custom_target_species = ()  # Set by the modes looking for specific species
 
     # Signals
     update_image = Signal(object)
@@ -172,6 +173,7 @@ class OperationMode(QObject):
                 classification=self.enable_classification,
                 save_processed_video=True,
                 save_snapshot=self.is_notifier_enabled,
+                snapshot_species=self.custom_target_species,
             )
             if video_path:
                 detection_path = video_path if not self.enable_classification else ""

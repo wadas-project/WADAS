@@ -474,6 +474,7 @@ def test_detect_video(doubles, classification):
         classification=classification,
         save_processed_video=True,
         save_snapshot=True,
+        snapshot_species=(),
     )
     assert event.detected_animals["count"] == 2
     assert event.detection_media_path == ("" if classification else "out.mp4")

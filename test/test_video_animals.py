@@ -13,6 +13,7 @@ from supervision import Detections
 from wadas.ai.pipeline import DetectionPipeline
 from wadas.domain.ai_model import AiModel
 from wadas.domain.animal_detection_mode import AnimalDetectionAndClassificationMode
+from wadas.domain.custom_classification_mode import CustomClassificationMode
 from wadas.domain.database import DataBase
 
 ANIMAL, PERSON = 0, 1
@@ -136,3 +137,33 @@ def test_classified_animal_coming_back(detect, monkeypatch, fps, empty_frames, c
     assert animals_count == count
     assert len(tracked) == 2  # Frames without animals do not affect the results
     assert len(model.saved) == len(animals)
+
+
+@pytest.mark.parametrize(
+    "target, snapshot_frame", [("wolf", 3), ("bear", 1), ("chamois", 1)], ids=str
+)
+def test_snapshot_shows_target_species(qapp, detect, monkeypatch, target, snapshot_frame):
+    """Test that the notified image is the first one with a target species, if any."""
+    monkeypatch.setattr(DataBase, "get_enabled_db", lambda: None)
+    frames = [[], ["bear"], ["bear"], ["bear", "wolf"], ["wolf"], ["bear"]]
+    model = detect([make_results(len(species)) for species in frames])
+    classified = [
+        [
+            {
+                "id": i,
+                "classification": [name, np.float32(0.9)],
+                "class_probs": {n: 0.9 if n == name else 0.1 for n in ("bear", "wolf")},
+                "xyxy": [60, 60, 90, 90] if name == "bear" else [10, 60, 40, 90],
+            }
+            for i, name in enumerate(species)
+        ]
+        for species in frames
+    ]
+    monkeypatch.setattr(model.detection_pipeline, "classify", lambda *args: classified)
+    mode = CustomClassificationMode([target])
+    mode.ai_model = model
+    mode.is_notifier_enabled = True
+    event = mode._detect({"media_path": "a.mp4", "camera_id": "cam"})
+    assert event.preview_image == "snapshot.jpg"
+    assert model.snapshots[-1] == snapshot_frame  # Snapshots are saved in the same file
+    assert {a["classification"][0] for a in event.classified_animals} == {"bear", "wolf"}
