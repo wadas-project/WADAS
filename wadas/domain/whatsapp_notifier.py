@@ -68,7 +68,7 @@ class WhatsAppNotifier(Notifier):
     def send_notification(self, detection_event: DetectionEvent, message=""):
         """Implementation of send_notification method for WhatsApp notifier."""
 
-        self.send_whatsapp_message(detection_event)
+        self.send_whatsapp_message(detection_event, message)
 
     def send_whatsapp_message(self, detection_event, message=""):
         """Method to send WhatsApp message notification."""

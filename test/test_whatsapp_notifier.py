@@ -322,3 +322,21 @@ def test_text_sent_when_image_message_fails(mock_file, mock_post, mock_cred, wha
     assert sent == [("+1234567890", "image"), ("+1234567890", "text"), ("+0987654321", "image")]
     message, *args = mock_error.call_args[0]
     assert message % tuple(args) == "Failed to send WhatsApp image: 400, Error. Sending text only."
+
+
+@patch("wadas.domain.whatsapp_notifier.keyring.get_credential")
+@patch("wadas.domain.whatsapp_notifier.requests.post")
+def test_send_notification_includes_message(mock_post, mock_cred, whatsapp_notifier):
+    """Test that the message with the classified animals reaches the recipients."""
+    mock_post.return_value = MagicMock(status_code=200)
+    whatsapp_notifier.allow_images = False
+    event = MagicMock(spec=DetectionEvent)
+    event.camera_id = "camera_1"
+    event.classification = None
+    event.detection_media_path = "/path/to/image.jpg"
+
+    whatsapp_notifier.send_notification(event, "WADAS has classified 'bear'")
+
+    assert mock_post.call_count == 2
+    for call in mock_post.call_args_list:
+        assert "WADAS has classified 'bear'" in call[1]["json"]["text"]["body"]
