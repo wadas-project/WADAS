@@ -46,6 +46,7 @@ class AiModel:
     detection_threshold = 0.5
     language = "en"
     video_fps = 1
+    max_missed_seconds = 10  # Animals missing for longer are considered as new ones
     distributed_inference = False
     detection_model_version = "MDV5-yolov5"
     classification_model_version = "DFv1.2"
@@ -329,7 +330,12 @@ class AiModel:
         return classified_animals
 
     def process_video_offline(
-        self, video_path, classification=True, save_processed_video=False, save_snapshot=False
+        self,
+        video_path,
+        classification=True,
+        save_processed_video=False,
+        save_snapshot=False,
+        snapshot_species=None,
     ):
         """Method to run detection model on provided video.
 
@@ -338,15 +344,20 @@ class AiModel:
             classification (bool): Whether to run classification.
             save_processed_video (bool): Whether to save the processed video.
             save_snapshot (bool): Whether to save a snapshot of the first detection.
+            snapshot_species: If provided, only a frame with any of these species can be used as
+                snapshot of the classification. No snapshot is saved if there is none.
 
         Returns:
-            tuple: (tracked_animals, output_video_path, snapshot_path)
+            tuple: (tracked_animals, output_video_path, snapshot_path, animals_count)
+                output_video_path is empty if no animal is found in the entire video.
+                animals_count is the number of tracked animals with classification, otherwise
+                the highest number of animals detected in a single frame.
         """
 
         logger.debug("Selected detection device: %s", AiModel.detection_device)
 
         logger.info("Running detection on video %s ...", video_path)
-        tracker = ObjectTracker(max_missed=10)
+        tracker = ObjectTracker(max_missed=self.max_missed_seconds * self.video_fps)
 
         frames = tuple(frame for frame, _ in self.get_video_frames(video_path))
         tracked_animals = []
@@ -379,7 +390,7 @@ class AiModel:
             if not any(classification_lists):
                 # No animal classified in entire video, abort processing.
                 logger.info("No animal classified.")
-                return [], "", ""
+                return [], "", "", 0
 
             for frame, detected_animals, classified_animals in zip(
                 frames, detection_lists, classification_lists
@@ -391,6 +402,8 @@ class AiModel:
                 if not classified_animals:
                     # No animal detected in current frame, keep original frame for video dump
                     classified_frame = frame
+                    # Let the tracker forget the animals which are missing for too long
+                    tracker.update([], (frame.height, frame.width))
                 else:
                     array_ = np.array(frame)
                     tracked_animal = tracker.update(classified_animals, array_.shape[:2])
@@ -409,13 +422,30 @@ class AiModel:
                         )
                     preview_frames.append(classified_frame if classified_frame else frame)
 
-                # Save snapshot of first classification
-                if save_snapshot and not snapshot_saved and classified_animals and classified_frame:
+                # Save snapshot of first classification (of the requested species, if any).
+                # Tracked animals are checked, as they are the ones reported for the video
+                if (
+                    save_snapshot
+                    and not snapshot_saved
+                    and classified_animals
+                    and classified_frame
+                    and (
+                        snapshot_species is None
+                        or any(
+                            animal["classification"][0] in snapshot_species
+                            for animal in tracked_animal
+                        )
+                    )
+                ):
                     snapshot_path = self._save_detection_snapshot(
                         video_path=video_path, frame=classified_frame, classification=True
                     )
                     snapshot_saved = True
-                    logger.debug("First animal classification saved: %s", snapshot_path)
+                    logger.debug("Animal classification snapshot saved: %s", snapshot_path)
+
+            animals_count = len(
+                {animal["id"] for frame_animals in tracked_animals for animal in frame_animals}
+            )
 
             if preview_frames:
                 logger.info("Saving classification video...")
@@ -423,8 +453,16 @@ class AiModel:
                     Path("classification_output") / f"{Path(video_path).stem}_classified.mp4"
                 )
         else:
+            animals_count = max(
+                (len(results["detections"]) for results in filtered_detection_lists), default=0
+            )
+            if not animals_count:
+                # No animal detected in entire video, abort processing.
+                logger.info("No animal detected in video.")
+                return [], "", "", 0
+
             # Save detection frames
-            if len(filtered_detection_lists) and save_processed_video:
+            if save_processed_video:
                 for frame, filtered_detection_results, original_detection_results in zip(
                     frames, filtered_detection_lists, detection_lists
                 ):
@@ -439,7 +477,11 @@ class AiModel:
                     preview_frames.append(detection_frame if detection_frame is not None else frame)
 
                     # Save snapshot of first detection
-                    if save_snapshot and not snapshot_saved and filtered_detection_results:
+                    if (
+                        save_snapshot
+                        and not snapshot_saved
+                        and len(filtered_detection_results["detections"])
+                    ):
                         snapshot_path = self._save_detection_snapshot(
                             video_path=video_path, frame=detection_frame, classification=False
                         )
@@ -455,7 +497,7 @@ class AiModel:
         if preview_frames and save_processed_video:
             self.save_preview_video(preview_frames, output_video_path)
 
-        return tracked_animals, str(output_video_path), snapshot_path
+        return tracked_animals, str(output_video_path), snapshot_path, animals_count
 
     def _save_detection_snapshot(self, video_path, frame, classification=True):
         """Save a snapshot of the first detection.
@@ -489,8 +531,11 @@ class AiModel:
 
         return str(snapshot_path)
 
-    def process_video(self, video_path, save_detection_image: bool):
-        """Method to run detection model on provided video."""
+    def process_video(self, video_path, save_detection_image: bool, stop_requested=None):
+        """Method to run detection model on provided video.
+
+        Only frames with detected animals are returned. The optional stop_requested function
+        is called before processing each frame: when it returns True, processing ends."""
 
         logger.debug("Selected detection device: %s", AiModel.detection_device)
 
@@ -498,6 +543,9 @@ class AiModel:
         video_filename = os.path.basename(video_path)
 
         for frame, frame_count in self.get_video_frames(video_path):
+
+            if stop_requested and stop_requested():
+                return
 
             results = self.detection_pipeline.run_detection(
                 frame, AiModel.detection_threshold, filter_animals=False

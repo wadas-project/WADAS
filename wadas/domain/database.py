@@ -195,6 +195,8 @@ class DataBase(ABC):
                         DataBase.wadas_db.get_connection_string(),
                         pool_recycle=300,  # Recycle connection every 5 minutes (under MariaDB wait_timeout)
                         pool_pre_ping=True,  # Check if connection is still valid before use
+                        # Fail fast: create_session() retries, and detection waits for it
+                        connect_args={"connect_timeout": 5},
                     )
                 )
         return DataBase.wadas_db_engine
@@ -237,25 +239,25 @@ class DataBase(ABC):
             if engine := cls.get_engine():
                 # If db is not SQLite, check engine status (SQLite has no pre-existing sessions)
                 if DataBase.wadas_db.type != DataBase.DBTypes.SQLITE:
-                    try:
-                        with engine.connect() as connection:
-                            if connection.invalidated:
-                                logger.warning("Connection invalidated, disposing engine...")
-                                engine.dispose()
-                                DataBase.wadas_db_engine = None  # Force new engine
-                                engine = cls.get_engine()
-                    except (InterfaceError, SQLAlchemyOperationalError, mariadbOperationalerror):
-                        logger.warning("Pre-ping connection check failed, disposing engine...")
-                        engine.dispose()
-                        DataBase.wadas_db_engine = None
-                        engine = cls.get_engine()
+                    # If the connection fails, the retry below checks the new engine as well
+                    with engine.connect() as connection:
+                        if connection.invalidated:
+                            logger.warning("Connection invalidated, disposing engine...")
+                            engine.dispose()
+                            DataBase.wadas_db_engine = None  # Force new engine
+                            engine = cls.get_engine()
 
                 Session = sessionmaker(bind=engine)
                 return Session()
             else:
                 logger.error("Unable to create a session as DB engine is not initialized.")
                 return None
-        except (SQLAlchemyOperationalError, mariadbOperationalerror, pymysqlOperationalError):
+        except (
+            InterfaceError,
+            SQLAlchemyOperationalError,
+            mariadbOperationalerror,
+            pymysqlOperationalError,
+        ):
             if retry_count < cls.max_reconn_retries:
                 logger.warning(
                     "Database connection lost. Retrying... (%s/%s)",
@@ -337,7 +339,8 @@ class DataBase(ABC):
 
     @classmethod
     def insert_into_db(cls, domain_object):
-        """Method to insert a WADAS object into the db."""
+        """Method to insert a WADAS object into the db.
+        Returns True if the object has been inserted, False otherwise."""
 
         logger.debug("Inserting <%s> object into db...", type(domain_object))
         if session := cls.create_session():
@@ -361,7 +364,7 @@ class DataBase(ABC):
                             "camera id is not found in db.",
                             domain_object.camera_id,
                         )
-                        return
+                        return False
 
                 if isinstance(domain_object, ActuationEvent):
                     # If Actuator associated to the actuation event is not in db abort insertion
@@ -381,7 +384,7 @@ class DataBase(ABC):
                             " in db.",
                             domain_object.actuator_id,
                         )
-                        return
+                        return False
                     # If detection event associated to the actuation event is not in db
                     # abort insertion
                     foreign_key.append(cls.get_detection_event_id(domain_object.detection_event))
@@ -391,7 +394,7 @@ class DataBase(ABC):
                             " found in db.",
                             domain_object.detection_event,
                         )
-                        return
+                        return False
 
                 if isinstance(domain_object, ActuatorBatteryStatus):
                     # Check that actuator exists
@@ -410,7 +413,7 @@ class DataBase(ABC):
                             "Unable to add Battery status into db as %s actuator id is not found",
                             domain_object.actuator_id,
                         )
-                        return
+                        return False
                     foreign_key.append(actuator_fk)
 
                 if isinstance(domain_object, ActuatorTemperatureStatus):
@@ -431,7 +434,7 @@ class DataBase(ABC):
                             " id is not found",
                             domain_object.actuator_id,
                         )
-                        return
+                        return False
                     foreign_key.append(actuator_fk)
 
                 orm_object = DataBase.domain_to_orm(domain_object, foreign_key)
@@ -465,6 +468,7 @@ class DataBase(ABC):
                 logger.debug(
                     "Object '%s' successfully added to the db!", type(domain_object).__name__
                 )
+                return True
             except IntegrityError:
                 session.rollback()  # Cancel modifications in case of error
                 logger.exception(
@@ -473,10 +477,18 @@ class DataBase(ABC):
             except InterfaceError:
                 session.rollback()
                 logger.exception("Database connection lost. Insert operation failed.")
+            except Exception:
+                # Any other error (e.g., locked db) must not stop the caller
+                session.rollback()
+                logger.exception(
+                    "Unexpected error while inserting object %s into db.",
+                    type(domain_object).__name__,
+                )
             finally:
                 session.close()
         else:
             logger.error("Failed to insert object into db as session could not been created.")
+        return False
 
     def update_db_version(self):
         """Method to update database version."""
@@ -554,14 +566,16 @@ class DataBase(ABC):
         """
 
         logger.debug("Updating detection event db entry...")
-        # Retrieve the db id of the updated detection event
-        detection_event_db_id = cls.get_detection_event_id(detection_event)
-        if not detection_event_db_id:
-            logger.error("Unable to update detection event as detection event not found in db.")
-            return
-
         if session := cls.create_session():
             try:
+                # Retrieve the db id of the updated detection event
+                detection_event_db_id = cls.get_detection_event_id(detection_event)
+                if not detection_event_db_id:
+                    logger.error(
+                        "Unable to update detection event as detection event not found in db."
+                    )
+                    return
+
                 # Update detection_event table
                 stmt = (
                     update(ORMDetectionEvent)

@@ -165,7 +165,9 @@ class ObjectTracker:
         """
 
         if not self.trackers:
-            return {i: self.next_id + i for i in range(len(detections))}  # Assign new IDs
+            first_id = self.next_id
+            self.next_id += len(detections)
+            return {i: first_id + i for i in range(len(detections))}  # Assign new IDs
 
         # Compute IoU matrix
         track_ids = tuple(self.trackers)

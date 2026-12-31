@@ -363,6 +363,11 @@ class MainWindow(QMainWindow):
         """Slot to run selected mode once run button is clicked.
         Since image processing is heavy task, new thread is created."""
 
+        # Replacing the mode and the thread of a run still in progress would crash the application
+        if self.is_run_in_progress():
+            logger.warning("Previous run is still in progress. Please wait for it to end and run again.")
+            return
+
         self.instantiate_selected_model()
         # Satisfy preconditions independently of selected operation mode
         if not self.check_models():
@@ -473,10 +478,17 @@ class MainWindow(QMainWindow):
         self.update_info_widget()
         self.update_en_actuator_list()
 
+    def is_run_in_progress(self):
+        """Method to check whether the thread of the last run, if any, is still running."""
+
+        # Before the first run, self.thread is the QObject.thread() method.
+        # After a run, the underlying Qt object is deleted.
+        return isinstance(self.thread, QThread) and isValid(self.thread) and self.thread.isRunning()
+
     def interrupt_thread(self):
         """Method to interrupt a running thread."""
 
-        if self.thread:
+        if self.is_run_in_progress():
             self.thread.requestInterruption()
 
         if self.video_frames:
@@ -954,10 +966,9 @@ class MainWindow(QMainWindow):
 
         if not self.load_status["valid_telegram_keyring"]:
             WADASErrorMessage(
-                self,
                 "Invalid Telegram configuration. ",
                 "Please register or login from Ai Model download dialog."
-            )
+            ).exec()
 
     def configure_ftp_cameras(self):
         """Method to trigger ftp cameras configuration dialog"""

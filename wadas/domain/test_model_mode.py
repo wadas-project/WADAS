@@ -86,15 +86,22 @@ class TestModelMode(OperationMode):
             "test_model_media", f"video_test_model_{get_timestamp()}{file_extension}"
         )
 
+        stopped = False
         try:
             # Download video in streaming mode
-            with requests.get(url, stream=True, allow_redirects=True) as response:
+            with requests.get(url, stream=True, allow_redirects=True, timeout=10) as response:
                 response.raise_for_status()  # Raise exception for HTTP errors
 
                 # Write video to file
                 with open(video_path, "wb") as video_file:
                     for chunk in response.iter_content(chunk_size=8192):
+                        if stopped := self.check_for_termination_requests():
+                            break
                         video_file.write(chunk)
+
+            if stopped:
+                self.delete_media(video_path)  # Partial download
+                return None
 
             logger.info("Saved video at: %s", video_path)
             return video_path
@@ -123,7 +130,7 @@ class TestModelMode(OperationMode):
 
         # Check if detection has returned results
         if not detected_img_path or not det_results:
-            self.execution_completed()
+            logger.info("No animal detected.")
             return
 
         # Since we don't have cameras in Test Model Mode,
@@ -134,7 +141,8 @@ class TestModelMode(OperationMode):
         # Trigger image update in WADAS mainwindow
         self.update_image.emit(detection_event.detection_media_path)
         message = "WADAS has detected an animal!"
-        self.check_for_termination_requests()
+        if self.check_for_termination_requests():
+            return
 
         # Classify if detection has identified animals
         if len(detection_event.detected_animals["detections"].xyxy):
@@ -166,32 +174,44 @@ class TestModelMode(OperationMode):
             classes=[0],
         )
         for detected_img_path in obj_counter.process_video_demo(video_path, True):
+            if self.check_for_termination_requests():
+                return
             self.update_image.emit(detected_img_path)
             self.update_info.emit()
 
     def run(self):
-        """WADAS test model operation mode"""
+        """WADAS test model operation mode.
+        Regardless of how the run ends, run_finished is emitted."""
+
+        try:
+            self._process_input()
+        except Exception as e:
+            logger.exception("Unexpected error, stopping the run.")
+            self.error_occurred.emit(f"Run stopped due to an unexpected error: {e}")
+        finally:
+            self.execution_completed()
+
+    def _process_input(self):
+        """Method to process the image or video provided by the user."""
 
         if not self.url and not self.file_path:
             logger.error("Missing required input. Aborting test model mode.")
-            self.execution_completed()
             return
 
         if self.tunnel_mode and not self.tunnel_mode_direction:
             logger.error(
                 "Unable to proceed with video processing without tunnel entrance direction."
             )
-            self.execution_completed()
             return
 
         # Initialize ai model
         # NOTE: tunnel mode has his own model initialization
         if not self.tunnel_mode:
             if not self.init_model():
-                self.execution_completed()
                 return
 
-        self.check_for_termination_requests()
+        if self.check_for_termination_requests():
+            return
         self.run_progress.emit(10)
 
         # Run detection model
@@ -216,7 +236,9 @@ class TestModelMode(OperationMode):
                             det_results,
                             detected_img_path,
                             video_frame_path,
-                        ) in self.ai_model.process_video(video_path, True):
+                        ) in self.ai_model.process_video(
+                            video_path, True, self.check_for_termination_requests
+                        ):
                             self.process_detected_results(
                                 video_frame_path, det_results, detected_img_path
                             )
@@ -252,7 +274,9 @@ class TestModelMode(OperationMode):
                         det_results,
                         detected_img_path,
                         video_frame_path,
-                    ) in self.ai_model.process_video(self.file_path, True):
+                    ) in self.ai_model.process_video(
+                        self.file_path, True, self.check_for_termination_requests
+                    ):
                         self.process_detected_results(
                             video_frame_path, det_results, detected_img_path
                         )
@@ -262,13 +286,3 @@ class TestModelMode(OperationMode):
                 det_results, detected_img_path = self.ai_model.process_image(img_path, True)
                 self.last_detection = detected_img_path
                 self.process_detected_results(img_path, det_results, detected_img_path)
-
-        self.execution_completed()
-
-    def check_for_termination_requests(self):
-        """Terminate current thread if interrupt request comes from Mainwindow."""
-
-        if self.thread().isInterruptionRequested():
-            self.run_finished.emit()
-            logger.info("Request to stop received. Aborting...")
-            return

@@ -68,7 +68,7 @@ class WhatsAppNotifier(Notifier):
     def send_notification(self, detection_event: DetectionEvent, message=""):
         """Implementation of send_notification method for WhatsApp notifier."""
 
-        self.send_whatsapp_message(detection_event)
+        self.send_whatsapp_message(detection_event, message)
 
     def send_whatsapp_message(self, detection_event, message=""):
         """Method to send WhatsApp message notification."""
@@ -119,7 +119,7 @@ class WhatsAppNotifier(Notifier):
         )
 
         for recipient_number in recipient_numbers:
-            failed_txt_n_image = False
+            image_sent = False
 
             if media_id:
                 caption = whatsapp_message
@@ -131,11 +131,16 @@ class WhatsAppNotifier(Notifier):
                 }
                 response_image = requests.post(url, headers=headers, json=image_data)
                 if response_image.status_code == 200:
+                    image_sent = True
                     logger.info("WhatsApp notification sent!")
                 else:
-                    logger.error(response_image.status_code, response_image.text)
+                    logger.error(
+                        "Failed to send WhatsApp image: %s, %s. Sending text only.",
+                        response_image.status_code,
+                        response_image.text,
+                    )
 
-            if not media_id or failed_txt_n_image:
+            if not image_sent:
                 data = {
                     "messaging_product": "whatsapp",
                     "to": recipient_number,

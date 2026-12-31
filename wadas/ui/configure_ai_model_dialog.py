@@ -98,7 +98,7 @@ class ConfigureAiModel(QDialog, Ui_DialogConfigureAi):
         if AiModel.classification_device in self.available_ai_devices:
             self.ui.comboBox_class_dev.setCurrentText(AiModel.classification_device)
         else:
-            self.ui.comboBox_detection_dev.setCurrentText("auto")
+            self.ui.comboBox_class_dev.setCurrentText("auto")
         # Tunnel Mode Tab
         if AiModel.tunnel_mode_detection_device in self.available_ai_devices:
             self.ui.comboBox_detection_device_tunnel_mode.setCurrentText(AiModel.tunnel_mode_detection_device)
@@ -132,7 +132,7 @@ class ConfigureAiModel(QDialog, Ui_DialogConfigureAi):
                                 self.ui.comboBox_detection_model_version_tunnel_mode.addItem(model_version)
                         except Exception as e:
                             WADASErrorMessage("Unable to read from model configuration file",
-                            f"Warning: Could not read config.yaml for {model_version} model: {str(e)}")
+                            f"Warning: Could not read config.yaml for {model_version} model: {str(e)}").exec()
 
                     self.ui.comboBox_detection_model_version.addItem(model_version)
 
@@ -156,7 +156,7 @@ class ConfigureAiModel(QDialog, Ui_DialogConfigureAi):
                                 continue
                         except Exception as e:
                             WADASErrorMessage("Unable to read from model configuration file",
-                                              f"Warning: Could not read config.yaml for {model_version} model: {str(e)}")
+                                              f"Warning: Could not read config.yaml for {model_version} model: {str(e)}").exec()
 
                     self.ui.comboBox_classification_model_version.addItem(model_version)
 

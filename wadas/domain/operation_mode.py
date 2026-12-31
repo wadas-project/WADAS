@@ -23,13 +23,14 @@ import threading
 import time
 from abc import abstractmethod
 from enum import Enum
+from queue import Empty
 
 from PySide6.QtCore import QObject, Signal
 
 from wadas.domain.actuation_event import ActuationEvent
 from wadas.domain.actuator import Actuator
 from wadas.domain.ai_model import AiModel
-from wadas.domain.camera import Camera, cameras
+from wadas.domain.camera import Camera, cameras, media_queue
 from wadas.domain.database import DataBase
 from wadas.domain.detection_event import DetectionEvent
 from wadas.domain.fastapi_actuator_server import (
@@ -58,6 +59,7 @@ class OperationMode(QObject):
     cur_operation_mode = None
     cur_operation_mode_type = None  # We need this separately as object is deleted after op_mode run
     cur_custom_classification_species = []
+    custom_target_species = None  # Set by the modes looking for specific species
 
     # Signals
     update_image = Signal(object)
@@ -86,6 +88,7 @@ class OperationMode(QObject):
         self.actuators_view_thread = None
         self.enable_classification = False
         self.is_notifier_enabled = Notifier.notifier_enabled()
+        self._run_finished_emitted = False
 
     def init_model(self):
         """Method to run the selected WADAS operation mode"""
@@ -122,6 +125,15 @@ class OperationMode(QObject):
                     self.ftp_thread = FTPsServer.ftps_server.run()
         logger.info("Ready for video stream from Camera(s)...")
 
+    def _save_event(self, event):
+        """Method to insert an event into db, if enabled. A failure must not prevent
+        notifications and actuations, hence it is only reported."""
+
+        if (db := DataBase.get_enabled_db()) and not db.insert_into_db(event):
+            logger.error(
+                "%s not saved into db. Processing continues without it.", type(event).__name__
+            )
+
     def _detect(self, cur_media):
         """Method to run the animal detection process on a specific image"""
 
@@ -139,8 +151,7 @@ class OperationMode(QObject):
                 )
                 self.last_detection = detected_img_path
                 # Insert detection event into db, if enabled
-                if db := DataBase.get_enabled_db():
-                    db.insert_into_db(detection_event)
+                self._save_event(detection_event)
 
                 logger.info("Animal(s) detected!")
                 if self.enable_classification:
@@ -152,21 +163,21 @@ class OperationMode(QObject):
                 return None
         else:
             # Video processing
-            tracked_animals, video_path, snapshot = self.ai_model.process_video_offline(
+            (
+                tracked_animals,
+                video_path,
+                snapshot,
+                animals_count,
+            ) = self.ai_model.process_video_offline(
                 video_path=cur_media["media_path"],
                 classification=self.enable_classification,
                 save_processed_video=True,
                 save_snapshot=self.is_notifier_enabled,
+                snapshot_species=self.custom_target_species,
             )
             if video_path:
                 detection_path = video_path if not self.enable_classification else ""
                 classification_path = video_path if self.enable_classification else ""
-                tracked_animal_ids = {
-                    tracked_animal["id"]
-                    for frame_tracked_animals in tracked_animals
-                    for tracked_animal in frame_tracked_animals
-                    if tracked_animal.get("id") is not None
-                }
                 classified_animals = (
                     self.ai_model.classification_from_video_tracking(tracked_animals)
                     if tracked_animals
@@ -187,7 +198,7 @@ class OperationMode(QObject):
                     detection_media_path=detection_path,
                     detected_animals={
                         "detections": None,
-                        "count": len(tracked_animal_ids),
+                        "count": animals_count,
                         "img_id": "",
                         "labels": [],
                     },  # TODO: evaluate if store actual detection results in video processing
@@ -200,8 +211,7 @@ class OperationMode(QObject):
                 self._format_classified_animals_string(classified_animals)
 
                 # Insert detection event into db, if enabled
-                if db := DataBase.get_enabled_db():
-                    db.insert_into_db(detection_event)
+                self._save_event(detection_event)
 
                 return detection_event
             else:
@@ -274,35 +284,81 @@ class OperationMode(QObject):
         return any(camera.type == Camera.CameraTypes.FTP_CAMERA for camera in cameras)
 
     def check_for_termination_requests(self):
-        """Terminate current thread if interrupt request comes from Mainwindow."""
+        """Stop running processes if interrupt request comes from Mainwindow.
+        Returns True if the termination has been requested, False otherwise.
+
+        run_finished signal is not emitted here, as the thread is still running:
+        execution_completed() does it at the end of the run."""
 
         if self.thread().isInterruptionRequested():
             logger.info("Request to stop received. Aborting...")
-            # Stop FTPS Server (if running)
-            if self.ftp_camera_exist() and self.ftp_thread and FTPsServer.ftps_server:
-                FTPsServer.ftps_server.server.close_all()
-                FTPsServer.ftps_server.server.close()
-                self.ftp_thread.join()
-            # Stop USB Cameras thread(s), if any.
             self.process_queue = False
-            for camera in cameras:
-                if camera.type == Camera.CameraTypes.USB_CAMERA:
-                    camera.stop_thread = True
+            self._stop_processes()
+            return True
+        return False
 
-            self.stop_actuator_server()
+    def _stop_processes(self):
+        """Method to stop servers and camera threads. It can be safely called more than once.
+        A failure while stopping one of them does not prevent stopping the others."""
 
-            self.run_finished.emit()
-            return
+        for stop_process in (
+            self.stop_ftp_server,
+            self._stop_usb_cameras,
+            self.stop_actuator_server,
+        ):
+            try:
+                stop_process()
+            except Exception:
+                logger.exception("Error while running %s.", stop_process.__name__)
+
+    def _stop_usb_cameras(self):
+        """Method to request USB cameras thread(s) termination, if any."""
+
+        for camera in cameras:
+            if camera.type == Camera.CameraTypes.USB_CAMERA:
+                camera.stop_thread = True
 
     def _initialize_processes(self):
-        """Method to initialize the processes needed for the detection"""
+        """Method to initialize the processes needed for the detection.
+        Returns True if the processing can start, False otherwise."""
 
-        if self.init_model():
-            self.check_for_termination_requests()
-            self._initialize_cameras()
-            self.start_actuator_server()
-        else:
+        if not self.init_model() or self.check_for_termination_requests():
+            return False
+        self._initialize_cameras()
+        self.start_actuator_server()
+        return True
+
+    def _run_processing_loop(self):
+        """Method to initialize the needed processes and handle media until a stop is requested.
+
+        An error on a single media is logged and does not stop the processing of the next ones.
+        Regardless of how the run ends, processes are stopped and run_finished is emitted."""
+
+        try:
+            if self._initialize_processes():
+                while self.process_queue and not self.check_for_termination_requests():
+                    # Get media (images or videos) from motion detection notification
+                    # Timeout is set to 1 second to avoid blocking the thread
+                    try:
+                        cur_media = media_queue.get(timeout=1)
+                    except Empty:
+                        continue
+
+                    try:
+                        self._process_media(cur_media)
+                    except Exception:
+                        logger.exception("Error while processing media %s. Skipping it.", cur_media)
+        except Exception as e:
+            logger.exception("Unexpected error, stopping the run.")
+            self.error_occurred.emit(f"Run stopped due to an unexpected error: {e}")
+        finally:
             self.execution_completed()
+
+    def _process_media(self, cur_media):
+        """Method to process a single media. To be implemented by the modes
+        relying on _run_processing_loop()."""
+
+        raise NotImplementedError
 
     def send_notification(self, detection_event: DetectionEvent, message):
         """Method to send notification(s) trough Notifier class (and subclasses)"""
@@ -312,21 +368,22 @@ class OperationMode(QObject):
     def actuate(self, detection_event: DetectionEvent):
         """Method to trigger actuators associated to the camera, when enabled"""
 
-        cur_camera = None
-        for cur_camera in cameras:
-            if cur_camera.id == detection_event.camera_id:
-                break
-        if cur_camera:
-            for actuator in cur_camera.actuators:
-                if actuator.enabled:
-                    actuation_event = ActuationEvent(
-                        actuator.id, get_precise_timestamp(), detection_event
-                    )
-                    logger.info("Running actuation for actuator %s.", actuator.id)
-                    actuator.actuate(actuation_event)
-                    # Insert actuation event into db, if enabled
-                    if db := DataBase.get_enabled_db():
-                        db.insert_into_db(actuation_event)
+        cur_camera = next(
+            (camera for camera in cameras if camera.id == detection_event.camera_id), None
+        )
+        if not cur_camera:
+            logger.error("Camera %s not found, skipping actuation.", detection_event.camera_id)
+            return
+
+        for actuator in cur_camera.actuators:
+            if actuator.enabled:
+                actuation_event = ActuationEvent(
+                    actuator.id, get_precise_timestamp(), detection_event
+                )
+                logger.info("Running actuation for actuator %s.", actuator.id)
+                actuator.actuate(actuation_event)
+                # Insert actuation event into db, if enabled
+                self._save_event(actuation_event)
 
     def delete_media(self, media_file):
         """Method to delete media file handling possible exceptions."""
@@ -369,9 +426,11 @@ class OperationMode(QObject):
     def execution_completed(self):
         """Method to perform end of execution steps."""
 
-        self.run_finished.emit()
-        self.stop_ftp_server()
+        self._stop_processes()
         logger.info("Done with processing.")
+        if not self._run_finished_emitted:
+            self._run_finished_emitted = True
+            self.run_finished.emit()
 
     def stop_ftp_server(self):
         """Method to stop FTP server thread"""
@@ -380,6 +439,7 @@ class OperationMode(QObject):
             FTPsServer.ftps_server.server.close_all()
             FTPsServer.ftps_server.server.close()
             self.ftp_thread.join()
+            self.ftp_thread = None
 
     def _scheduled_update_actuators_trigger(self):
         """Method to trigger the actuator(s) view update every 5 secs"""
@@ -420,11 +480,11 @@ class OperationMode(QObject):
     def stop_actuator_server(self):
         """Method to Stop HTTPS Actuator Server"""
 
-        if FastAPIActuatorServer.actuator_server:
+        if FastAPIActuatorServer.actuator_server and self.actuators_server_thread:
             self.stop_update_actuators_thread()
             FastAPIActuatorServer.actuator_server.stop()
-            if self.actuators_server_thread:
-                self.actuators_server_thread.join()
+            self.actuators_server_thread.join()
+            self.actuators_server_thread = None
 
     @abstractmethod
     def run(self):

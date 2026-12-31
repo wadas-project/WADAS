@@ -121,23 +121,28 @@ class DetectionPipeline:
         return OVMegaDetectorV5.download_model(force) and Classifier.download_model(force)
 
     def filter_animal_detections(self, results):
-        """Method to filter out non-animal detections from results."""
-        animal_idx = np.where(results["detections"].class_id == self.animal_class_idx)
-        # Filter out the non-animal detections
-        results["labels"] = [
-            label
-            for label, class_id in zip(results["labels"], results["detections"].class_id)
-            if class_id == self.animal_class_idx
-        ]
-        results["detections"].xyxy = results["detections"].xyxy[animal_idx]
-        results["detections"].confidence = results["detections"].confidence[animal_idx]
-        results["detections"].class_id = results["detections"].class_id[animal_idx]
-        return results
+        """Method to filter out non-animal detections from results.
+
+        A new dictionary is returned, as the original results are still needed to blur
+        non-animal detections."""
+
+        detections = results["detections"]
+        return {
+            **results,
+            "detections": detections[detections.class_id == self.animal_class_idx],
+            "labels": [
+                label
+                for label, class_id in zip(results["labels"], detections.class_id)
+                if class_id == self.animal_class_idx
+            ],
+        }
 
     def run_detection(self, img: Image, detection_threshold: float, filter_animals: bool = True):
-        """Method to run detection model on provided image."""
+        """Method to run detection model on provided image(s).
+        A list of results is returned for a list of images, regardless of its length."""
         detection_results = []
-        if isinstance(img, (list, tuple)):
+        is_single_image = not isinstance(img, (list, tuple))
+        if not is_single_image:
             # Convert list of images to numpy array
             img_array = [np.array(_img) for _img in img]
         else:
@@ -155,17 +160,16 @@ class DetectionPipeline:
 
             detection_results.append(results)
 
-        if len(detection_results) == 1:
-            return detection_results[0]
-        else:
-            return detection_results
+        return detection_results[0] if is_single_image else detection_results
 
     def classify(self, img, results, classification_threshold):
-        """Method to perform classification on detection result(s)."""
+        """Method to perform classification on detection result(s).
+        A list of results is returned for a list of images, regardless of its length."""
+        is_single_image = not isinstance(img, (list, tuple))
         if not isinstance(results, (list, tuple)):
             results = [results]
 
-        if not isinstance(img, (list, tuple)):
+        if is_single_image:
             img = [img]
 
         if len(img) != len(results):
@@ -200,6 +204,4 @@ class DetectionPipeline:
 
             total_classification.append(classified_animals)
 
-        if len(total_classification) == 1:
-            return total_classification[0]
-        return total_classification
+        return total_classification[0] if is_single_image else total_classification
